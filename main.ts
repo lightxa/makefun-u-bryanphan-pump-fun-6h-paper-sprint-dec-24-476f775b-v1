@@ -267,11 +267,10 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   const held = slot - p.entrySlot;
   if (elapsed > WINDOW_SLOTS - 800) return "window-end";
   if (c.creatorSoldSol > 0.1 * SOL && held > 4) return "creator-sold";
-  if (gain <= -0.12) return "hard-stop";
-  if (held > 60 && gain <= -0.06) return "no-follow-through";
+  if (gain <= -0.3) return "hard-stop";
   // Trailing stop widens with the size of the win so a genuine runner
   // is given room; small wins are banked sooner.
-  const trail = peakGain >= 2 ? 0.62 : peakGain >= 0.8 ? 0.7 : peakGain >= 0.35 ? 0.76 : peakGain >= 0.18 ? 0.8 : 0;
+  const trail = peakGain >= 2 ? 0.6 : peakGain >= 0.8 ? 0.68 : peakGain >= 0.5 ? 0.74 : peakGain >= 0.3 ? 0.8 : 0;
   if (trail > 0 && p.peakPrice > 0 && c.price <= p.peakPrice * trail) return "trailing-stop";
   if (gain >= 6) return "take-profit";
   const f15 = flow(c, slot, 15);
@@ -287,10 +286,10 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   if (f15.biggestSell > 0.22 * c.realSol && f15.biggestSell > 0.6 * SOL && held > 4) {
     return "whale-exit";
   }
-  const staleLimit = p.quota ? 70 : 300;
-  if (held > staleLimit && gain < 0.02) return "stale";
-  if (held > 1000 && gain < 0.5) return "time-stop";
-  if (held > 2400) return "time-stop";
+  const staleLimit = p.quota ? 70 : 900;
+  if (held > staleLimit && gain < 0.1) return "stale";
+  if (held > 2500 && gain < 0.5) return "time-stop";
+  if (held > 4500) return "time-stop";
   return "";
 }
 
