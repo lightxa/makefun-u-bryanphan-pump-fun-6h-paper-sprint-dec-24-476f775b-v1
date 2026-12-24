@@ -239,6 +239,11 @@ function entryScore(c: Coin, slot: number): number {
     f40.netSol >= 1 * SOL && f40.buyShare >= 0.62 && f40.buyers >= 6;
   if (!earlyBurst && !dipTurn && !momentum && !secondLeg && !graduationPush && !slowMomentum) return -1;
   if (f12.netSol < -0.2 * SOL && !dipTurn) return -1;
+  // Parabolic entries buy the top of a vertical move; proven attention
+  // (many distinct buyers over the coin's life) is required instead.
+  if (mom12 > 0.35 || mom40 > 1.2) return -1;
+  if (c.buyerSol.size < 18 && !earlyBurst) return -1;
+  if (c.creator && c.cumBuySol > 0 && (c.buyerSol.get(c.creator) ?? 0) / c.cumBuySol > 0.18) return -1;
 
   let score = 0;
   score += 22 * clamp01(f40.netSol / SOL / 4);
