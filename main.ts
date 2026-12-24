@@ -203,7 +203,7 @@ function entryScore(c: Coin, slot: number): number {
   const multiple = c.firstPrice > 0 ? c.price / c.firstPrice : 1;
   const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
   if (c.creatorSoldSol > 0.05 * SOL) return -1;
-  if (real < 1.5 || real > 60) return -1;
+  if (real < 1.5 || real > 80) return -1;
   if (multiple > 6) return -1;
   if (topBuyerShare(c) > 0.4) return -1;
 
@@ -230,7 +230,14 @@ function entryScore(c: Coin, slot: number): number {
   const secondLeg =
     age > 700 && age <= 6000 && real >= 16 && drawdown >= 0.08 && drawdown <= 0.45 &&
     mom40 >= 0.08 && f40.buyShare >= 0.65 && f40.buyers >= 6;
-  if (!earlyBurst && !dipTurn && !momentum && !secondLeg) return -1;
+  const graduationPush =
+    real >= 45 && real <= 79 && age <= 12000 && drawdown <= 0.15 &&
+    f40.netSol >= 2 * SOL && f40.buyShare >= 0.65 && f40.buyers >= 8 && mom40 >= 0.03;
+  const slowMomentum =
+    age >= 800 && age <= 12000 && real >= 25 && drawdown <= 0.18 &&
+    c.price / Math.max(priceAgo(c, slot, 200), 1e-30) - 1 >= 0.15 &&
+    f40.netSol >= 1 * SOL && f40.buyShare >= 0.62 && f40.buyers >= 6;
+  if (!earlyBurst && !dipTurn && !momentum && !secondLeg && !graduationPush && !slowMomentum) return -1;
   if (f12.netSol < -0.2 * SOL && !dipTurn) return -1;
 
   let score = 0;
@@ -245,6 +252,8 @@ function entryScore(c: Coin, slot: number): number {
   if (earlyBurst) score += 14;
   if (dipTurn) score += 12;
   if (secondLeg) score += 4;
+  if (graduationPush) score += 16;
+  if (slowMomentum) score += 8;
   if (momentum && !earlyBurst && !dipTurn) score -= 8;
   if (mom12 < -0.06) score -= 10;
   if (multiple > 5) score -= 6;
@@ -455,7 +464,7 @@ function handleBatch(msg: any): Order[] {
         client_id: nextId("add"),
         mint: p.mint,
         quote_lamports: String(size),
-        max_slippage_bps: 2500,
+        max_slippage_bps: 1000,
       });
       p.pendingBuy = true;
       p.adds++;
@@ -496,7 +505,7 @@ function handleBatch(msg: any): Order[] {
         client_id: nextId("buy"),
         mint: c.mint,
         quote_lamports: String(size),
-        max_slippage_bps: 2500,
+        max_slippage_bps: 1000,
       });
       c.entered = true;
       positions.set(c.mint, {
