@@ -204,14 +204,14 @@ function entryScore(c: Coin, slot: number): number {
   const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
   if (c.creatorSoldSol > 0.05 * SOL) return -1;
   if (real < 2.5 || real > 60) return -1;
-  if (multiple > 8) return -1;
-  if (topBuyerShare(c) > 0.45) return -1;
+  if (multiple > 6) return -1;
+  if (topBuyerShare(c) > 0.35) return -1;
 
   const f40 = flow(c, slot, 40);
   const f12 = flow(c, slot, 12);
-  if (f40.trades < 6 || f40.buyers < 5) return -1;
-  if (f40.buyShare < 0.6) return -1;
-  if (f40.netSol < 0.7 * SOL) return -1;
+  if (f40.trades < 8 || f40.buyers < 8) return -1;
+  if (f40.buyShare < 0.68) return -1;
+  if (f40.netSol < 1.2 * SOL) return -1;
   if (f12.netSol < -0.15 * SOL) return -1;
   if (f40.biggestSell > 0.18 * c.realSol && f40.biggestSell > 0.5 * SOL) return -1;
 
@@ -220,7 +220,7 @@ function entryScore(c: Coin, slot: number): number {
 
   // Two shapes are allowed: a young coin still in its first leg, or an
   // older coin that pulled back and is breaking out again (second leg).
-  const young = age <= 700 && drawdown <= 0.2;
+  const young = age <= 700 && drawdown <= 0.15;
   const secondLeg =
     age > 700 && age <= 6000 && real >= 16 && drawdown >= 0.08 && drawdown <= 0.45 && mom40 >= 0.08;
   if (!young && !secondLeg) return -1;
@@ -248,10 +248,10 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   const held = slot - p.entrySlot;
   if (elapsed > WINDOW_SLOTS - 800) return "window-end";
   if (c.creatorSoldSol > 0.1 * SOL && held > 4) return "creator-sold";
-  if (gain <= -0.18) return "hard-stop";
+  if (gain <= -0.14) return "hard-stop";
   // Trailing stop widens with the size of the win so a genuine runner
   // is given room; small wins are banked sooner.
-  const trail = peakGain >= 2 ? 0.68 : peakGain >= 0.8 ? 0.75 : peakGain >= 0.25 ? 0.82 : 0;
+  const trail = peakGain >= 2 ? 0.7 : peakGain >= 0.8 ? 0.78 : peakGain >= 0.35 ? 0.84 : peakGain >= 0.18 ? 0.89 : 0;
   if (trail > 0 && p.peakPrice > 0 && c.price <= p.peakPrice * trail) return "trailing-stop";
   if (gain >= 4) return "take-profit";
   const f15 = flow(c, slot, 15);
@@ -267,7 +267,7 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   if (f15.biggestSell > 0.22 * c.realSol && f15.biggestSell > 0.6 * SOL && held > 4) {
     return "whale-exit";
   }
-  const staleLimit = p.quota ? 90 : 280;
+  const staleLimit = p.quota ? 70 : 170;
   if (held > staleLimit && gain < 0.05) return "stale";
   if (held > 1000 && gain < 0.5) return "time-stop";
   if (held > 2400) return "time-stop";
@@ -426,18 +426,18 @@ function handleBatch(msg: any): Order[] {
     for (const p of [...positions.values()].sort((a, b) => (a.mint < b.mint ? -1 : 1))) {
       if (orders.length >= MAX_ORDERS || budget < MIN_ROUND_TRIP) break;
       if (p.pendingBuy || p.pendingSell || p.quota) continue;
-      if (p.adds >= 4 || slot - p.lastAddSlot < 25) continue;
-      if (p.buyQuote >= 1.0 * SOL) continue;
+      if (p.adds >= 6 || slot - p.lastAddSlot < 18) continue;
+      if (p.buyQuote >= 1.2 * SOL) continue;
       const c = coins.get(p.mint);
       if (!c || c.complete || c.price <= 0 || p.entryPrice <= 0) continue;
       const gain = c.price / p.entryPrice - 1;
       const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
       const f40 = flow(c, slot, 40);
-      if (gain < 0.12 || drawdown > 0.12) continue;
+      if (gain < 0.1 || drawdown > 0.1) continue;
       if (f40.buyShare < 0.58 || f40.netSol < 0) continue;
       if (c.creatorSoldSol > 0.05 * SOL) continue;
-      const cap = c.realSol * 0.0085;
-      const size = Math.floor(Math.min(cap, 0.35 * SOL, 1.0 * SOL - p.buyQuote, budget));
+      const cap = c.realSol * 0.009;
+      const size = Math.floor(Math.min(cap, 0.4 * SOL, 1.2 * SOL - p.buyQuote, budget));
       if (size < MIN_ROUND_TRIP) continue;
       orders.push({
         side: "buy",
@@ -476,8 +476,8 @@ function handleBatch(msg: any): Order[] {
     for (const { c, score } of candidates) {
       if (slotsFree <= 0 || orders.length >= MAX_ORDERS || budget < MIN_ROUND_TRIP) break;
       const quota = score < 55;
-      const desired = quota ? 0.03 * SOL : (0.1 + ((score - 55) / 45) * 0.35) * SOL;
-      const cap = c.realSol * 0.0085;
+      const desired = quota ? 0.02 * SOL : (0.03 + Math.pow(Math.max(0, score - 50) / 50, 2) * 0.3) * SOL;
+      const cap = c.realSol * 0.0045;
       const size = Math.floor(Math.min(cap, desired, budget));
       if (size < MIN_ROUND_TRIP) continue;
       orders.push({
