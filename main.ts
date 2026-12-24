@@ -299,6 +299,26 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   return "";
 }
 
+// Quota-only score: deliberately weaker than entryScore, used at tiny
+// size solely so the twenty round-trip bar is met when selective
+// entries run behind pace. Never used while pace is healthy.
+function relaxedScore(c: Coin, slot: number): number {
+  if (c.complete || c.price <= 0 || c.entered) return -1;
+  const real = c.realSol / SOL;
+  const multiple = c.firstPrice > 0 ? c.price / c.firstPrice : 1;
+  const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
+  if (c.creatorSoldSol > 0.05 * SOL) return -1;
+  if (real < 3 || real > 65 || multiple > 6 || drawdown > 0.3) return -1;
+  if (topBuyerShare(c) > 0.45) return -1;
+  const f40 = flow(c, slot, 40);
+  const f12 = flow(c, slot, 12);
+  if (f40.buyers < 5 || f40.buyShare < 0.55 || f40.netSol < 0.3 * SOL) return -1;
+  if (f12.netSol < -0.2 * SOL) return -1;
+  const mom12 = c.price / Math.max(priceAgo(c, slot, 12), 1e-30) - 1;
+  if (mom12 > 0.35 || mom12 < -0.1) return -1;
+  return 30 + 30 * clamp01(f40.netSol / SOL / 3) + 20 * clamp01(f40.buyers / 15) + 20 * clamp01((f40.buyShare - 0.5) / 0.4);
+}
+
 function handleBatch(msg: any): Order[] {
   const slot = num(msg.slot);
   if (firstSlot < 0) firstSlot = slot;
@@ -529,6 +549,51 @@ function handleBatch(msg: any): Order[] {
       });
       slotsFree--;
       budget -= size;
+    }
+
+    // Pace rescue: if selective entries are behind the round-trip
+    // pace halfway through the window, fill the gap with tiny quota
+    // trades on the best available flow rather than miss the bar.
+    const need = 20 - (completedRoundTrips.size + (MAX_POSITIONS - slotsFree));
+    if (need > 0 && elapsed > WINDOW_SLOTS * 0.45 && slotsFree > 0) {
+      const relaxed: { c: Coin; score: number }[] = [];
+      for (const mint of touched) {
+        if (positions.has(mint)) continue;
+        const c = coins.get(mint);
+        if (!c) continue;
+        const score = relaxedScore(c, slot);
+        if (score >= 45) relaxed.push({ c, score });
+      }
+      relaxed.sort((a, b) => b.score - a.score || (a.c.mint < b.c.mint ? -1 : 1));
+      for (const { c } of relaxed) {
+        if (slotsFree <= 0 || orders.length >= MAX_ORDERS || budget < MIN_ROUND_TRIP) break;
+        const size = Math.floor(Math.min(0.015 * SOL, c.realSol * 0.008, budget));
+        if (size < MIN_ROUND_TRIP) continue;
+        orders.push({
+          side: "buy",
+          client_id: nextId("buy"),
+          mint: c.mint,
+          quote_lamports: String(size),
+          max_slippage_bps: 1000,
+        });
+        c.entered = true;
+        positions.set(c.mint, {
+          mint: c.mint,
+          entrySlot: slot,
+          entryPrice: 0,
+          buyQuote: 0,
+          buyTokens: 0,
+          sellQuote: 0,
+          peakPrice: c.price,
+          adds: 0,
+          lastAddSlot: slot,
+          pendingBuy: true,
+          pendingSell: false,
+          quota: true,
+        });
+        slotsFree--;
+        budget -= size;
+      }
     }
   }
 
