@@ -203,39 +203,49 @@ function entryScore(c: Coin, slot: number): number {
   const multiple = c.firstPrice > 0 ? c.price / c.firstPrice : 1;
   const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
   if (c.creatorSoldSol > 0.05 * SOL) return -1;
-  if (real < 2.5 || real > 60) return -1;
+  if (real < 1.5 || real > 60) return -1;
   if (multiple > 6) return -1;
-  if (topBuyerShare(c) > 0.35) return -1;
+  if (topBuyerShare(c) > 0.4) return -1;
 
   const f40 = flow(c, slot, 40);
   const f12 = flow(c, slot, 12);
-  if (f40.trades < 8 || f40.buyers < 8) return -1;
-  if (f40.buyShare < 0.68) return -1;
-  if (f40.netSol < 1.2 * SOL) return -1;
-  if (f12.netSol < -0.15 * SOL) return -1;
   if (f40.biggestSell > 0.18 * c.realSol && f40.biggestSell > 0.5 * SOL) return -1;
-
   const mom40 = c.price / Math.max(priceAgo(c, slot, 40), 1e-30) - 1;
   const mom12 = c.price / Math.max(priceAgo(c, slot, 12), 1e-30) - 1;
 
-  // Two shapes are allowed: a young coin still in its first leg, or an
-  // older coin that pulled back and is breaking out again (second leg).
-  const young = age <= 700 && drawdown <= 0.15;
+  // Three shapes, in order of preference. Confirmed momentum alone is
+  // usually the top of the first leg, so it is the weakest shape and
+  // must clear the highest bar; an early burst is bought before the
+  // crowd, and a deep pullback on a coin that already proved demand is
+  // bought only once selling visibly exhausts and price turns up.
+  const earlyBurst =
+    age <= 110 && real >= 1.5 && real <= 10 && multiple <= 2.4 && drawdown <= 0.12 &&
+    f40.buyers >= 6 && f40.buyShare >= 0.7 && f40.netSol >= 0.9 * SOL;
+  const dipTurn =
+    age >= 200 && age <= 6000 && real >= 12 && drawdown >= 0.25 && drawdown <= 0.55 &&
+    mom12 >= 0.02 && f12.buyShare >= 0.58 && f12.buyers >= 4 && f40.netSol >= -0.6 * SOL;
+  const momentum =
+    age <= 700 && real >= 2.5 && drawdown <= 0.15 && f40.trades >= 8 && f40.buyers >= 8 &&
+    f40.buyShare >= 0.68 && f40.netSol >= 1.2 * SOL && mom40 >= -0.04;
   const secondLeg =
-    age > 700 && age <= 6000 && real >= 16 && drawdown >= 0.08 && drawdown <= 0.45 && mom40 >= 0.08;
-  if (!young && !secondLeg) return -1;
-  if (mom40 < -0.04) return -1;
+    age > 700 && age <= 6000 && real >= 16 && drawdown >= 0.08 && drawdown <= 0.45 &&
+    mom40 >= 0.08 && f40.buyShare >= 0.65 && f40.buyers >= 6;
+  if (!earlyBurst && !dipTurn && !momentum && !secondLeg) return -1;
+  if (f12.netSol < -0.2 * SOL && !dipTurn) return -1;
 
   let score = 0;
-  score += 22 * clamp01(f40.netSol / SOL / 4); // net inflow, saturates at 4 SOL / 40 slots
+  score += 22 * clamp01(f40.netSol / SOL / 4);
   score += 16 * clamp01((f40.buyShare - 0.5) / 0.45);
   score += 14 * clamp01(f40.buyers / 18);
   score += 14 * clamp01(Math.log1p(Math.max(mom40, 0)) / Math.log1p(0.6));
   score += 10 * clamp01(f12.netSol / SOL / 1.5);
-  score += 8 * clamp01(1 - Math.abs(real - 18) / 30); // reserve sweet spot
+  score += 8 * clamp01(1 - Math.abs(real - 18) / 30);
   score += 8 * clamp01(1 - drawdown / 0.35);
   score += 8 * clamp01(1 - topBuyerShare(c) / 0.45);
+  if (earlyBurst) score += 14;
+  if (dipTurn) score += 12;
   if (secondLeg) score += 4;
+  if (momentum && !earlyBurst && !dipTurn) score -= 8;
   if (mom12 < -0.06) score -= 10;
   if (multiple > 5) score -= 6;
   return score;
@@ -248,10 +258,10 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   const held = slot - p.entrySlot;
   if (elapsed > WINDOW_SLOTS - 800) return "window-end";
   if (c.creatorSoldSol > 0.1 * SOL && held > 4) return "creator-sold";
-  if (gain <= -0.14) return "hard-stop";
+  if (gain <= -0.16) return "hard-stop";
   // Trailing stop widens with the size of the win so a genuine runner
   // is given room; small wins are banked sooner.
-  const trail = peakGain >= 2 ? 0.7 : peakGain >= 0.8 ? 0.78 : peakGain >= 0.35 ? 0.84 : peakGain >= 0.18 ? 0.89 : 0;
+  const trail = peakGain >= 2 ? 0.68 : peakGain >= 0.8 ? 0.75 : peakGain >= 0.35 ? 0.82 : peakGain >= 0.18 ? 0.86 : 0;
   if (trail > 0 && p.peakPrice > 0 && c.price <= p.peakPrice * trail) return "trailing-stop";
   if (gain >= 4) return "take-profit";
   const f15 = flow(c, slot, 15);
@@ -267,7 +277,7 @@ function exitReason(c: Coin, p: Position, slot: number, elapsed: number): string
   if (f15.biggestSell > 0.22 * c.realSol && f15.biggestSell > 0.6 * SOL && held > 4) {
     return "whale-exit";
   }
-  const staleLimit = p.quota ? 70 : 170;
+  const staleLimit = p.quota ? 70 : 240;
   if (held > staleLimit && gain < 0.05) return "stale";
   if (held > 1000 && gain < 0.5) return "time-stop";
   if (held > 2400) return "time-stop";
@@ -433,7 +443,7 @@ function handleBatch(msg: any): Order[] {
       const gain = c.price / p.entryPrice - 1;
       const drawdown = c.peakPrice > 0 ? 1 - c.price / c.peakPrice : 0;
       const f40 = flow(c, slot, 40);
-      if (gain < 0.1 || drawdown > 0.1) continue;
+      if (gain < 0.2 || drawdown > 0.1) continue;
       if (f40.buyShare < 0.58 || f40.netSol < 0) continue;
       if (c.creatorSoldSol > 0.05 * SOL) continue;
       const cap = c.realSol * 0.009;
@@ -477,7 +487,7 @@ function handleBatch(msg: any): Order[] {
       if (slotsFree <= 0 || orders.length >= MAX_ORDERS || budget < MIN_ROUND_TRIP) break;
       const quota = score < 55;
       const desired = quota ? 0.02 * SOL : (0.03 + Math.pow(Math.max(0, score - 50) / 50, 2) * 0.3) * SOL;
-      const cap = c.realSol * 0.0045;
+      const cap = c.realSol * 0.006;
       const size = Math.floor(Math.min(cap, desired, budget));
       if (size < MIN_ROUND_TRIP) continue;
       orders.push({
