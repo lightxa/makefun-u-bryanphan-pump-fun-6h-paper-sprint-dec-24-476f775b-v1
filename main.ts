@@ -522,7 +522,7 @@ function handleBatch(msg: any): Order[] {
       if (slotsFree <= 0 || orders.length >= MAX_ORDERS || budget < MIN_ROUND_TRIP) break;
       const quota = score < 55;
       const desired = quota ? 0.015 * SOL : (0.04 + Math.pow(Math.max(0, score - 55) / 45, 2) * 0.34) * SOL;
-      const cap = c.realSol * 0.008;
+      const cap = c.realSol * 0.006;
       const size = Math.floor(Math.min(cap, desired, budget));
       if (size < MIN_ROUND_TRIP) continue;
       orders.push({
